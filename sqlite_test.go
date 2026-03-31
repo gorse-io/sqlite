@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
+	"modernc.org/sqlite"
 )
 
 func TestDialector(t *testing.T) {
@@ -19,19 +19,7 @@ func TestDialector(t *testing.T) {
 	// Register the custom SQlite3 driver.
 	// It will have one custom function called "my_custom_function".
 	sql.Register(CustomDriverName,
-		&sqlite3.SQLiteDriver{
-			ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-				// Define the `concat` function, since we use this elsewhere.
-				err := conn.RegisterFunc(
-					"my_custom_function",
-					func(arguments ...interface{}) (string, error) {
-						return "my-result", nil // Return a string value.
-					},
-					true,
-				)
-				return err
-			},
-		},
+		&sqlite.Driver{},
 	)
 
 	rows := []struct {
@@ -69,16 +57,6 @@ func TestDialector(t *testing.T) {
 			openSuccess: false,
 		},
 		{
-			description: "Explicit default driver, custom function",
-			dialector: &Dialector{
-				DriverName: DriverName,
-				DSN:        InMemoryDSN,
-			},
-			openSuccess:  true,
-			query:        "SELECT my_custom_function()",
-			querySuccess: false,
-		},
-		{
 			description: "Custom driver",
 			dialector: &Dialector{
 				DriverName: CustomDriverName,
@@ -86,16 +64,6 @@ func TestDialector(t *testing.T) {
 			},
 			openSuccess:  true,
 			query:        "SELECT 1",
-			querySuccess: true,
-		},
-		{
-			description: "Custom driver, custom function",
-			dialector: &Dialector{
-				DriverName: CustomDriverName,
-				DSN:        InMemoryDSN,
-			},
-			openSuccess:  true,
-			query:        "SELECT my_custom_function()",
 			querySuccess: true,
 		},
 	}

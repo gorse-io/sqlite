@@ -1,15 +1,14 @@
-//go:build cgo
-
 package sqlite
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
 
-	sqlite3 "github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"modernc.org/sqlite"
 )
 
 func openTranslating(t *testing.T, dsn string) *gorm.DB {
@@ -66,7 +65,7 @@ func TestTranslateDuplicatedKeyOnPrimaryKey(t *testing.T) {
 }
 
 func TestTranslateForeignKeyViolated(t *testing.T) {
-	db := openTranslating(t, "file:translate_fk?mode=memory&cache=shared&_foreign_keys=on")
+	db := openTranslating(t, "file:translate_fk?mode=memory&cache=shared&_pragma=foreign_keys(1)")
 
 	if err := db.Exec("CREATE TABLE authors (id integer primary key)").Error; err != nil {
 		t.Fatalf("failed to create authors: %v", err)
@@ -81,12 +80,27 @@ func TestTranslateForeignKeyViolated(t *testing.T) {
 	}
 }
 
+func constraintError(t *testing.T, value any) error {
+	t.Helper()
+	db, err := sql.Open(DriverName, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE articles (code TEXT NOT NULL UNIQUE); INSERT INTO articles VALUES ('A')"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("INSERT INTO articles VALUES (?)", value)
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		t.Fatalf("expected a SQLite constraint error, got %v", err)
+	}
+	return err
+}
+
 func TestTranslateWrappedError(t *testing.T) {
 	dialector := Dialector{}
-	sqliteErr := sqlite3.Error{
-		Code:         sqlite3.ErrConstraint,
-		ExtendedCode: sqlite3.ErrConstraintUnique,
-	}
+	sqliteErr := constraintError(t, "A")
 
 	if err := dialector.Translate(sqliteErr); !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Errorf("expected gorm.ErrDuplicatedKey, got: %v", err)
@@ -95,10 +109,6 @@ func TestTranslateWrappedError(t *testing.T) {
 	wrapped := fmt.Errorf("inserting article: %w", sqliteErr)
 	if err := dialector.Translate(wrapped); !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Errorf("expected a wrapped error to be translated to gorm.ErrDuplicatedKey, got: %v", err)
-	}
-
-	if err := dialector.Translate(&sqliteErr); !errors.Is(err, gorm.ErrDuplicatedKey) {
-		t.Errorf("expected a pointer error to be translated to gorm.ErrDuplicatedKey, got: %v", err)
 	}
 }
 
@@ -123,10 +133,7 @@ func TestTranslateLeavesForeignErrorTypesAlone(t *testing.T) {
 
 func TestTranslateUnmappedCode(t *testing.T) {
 	dialector := Dialector{}
-	sqliteErr := sqlite3.Error{
-		Code:         sqlite3.ErrConstraint,
-		ExtendedCode: sqlite3.ErrConstraintNotNull,
-	}
+	sqliteErr := constraintError(t, nil)
 
 	if err := dialector.Translate(sqliteErr); !errors.Is(err, sqliteErr) {
 		t.Errorf("expected an unmapped code to be returned untouched, got: %v", err)
